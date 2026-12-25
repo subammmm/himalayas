@@ -32,6 +32,9 @@ const locationTypeColors: Record<string, string> = {
   Pass: '#95a5a6',
 }
 
+// An outline, not a scale: Mapbox positions markers with a transform, and scaling moves them.
+const HOVER_OUTLINE = '4px solid rgba(255, 255, 255, 0.7)'
+
 const MAPBOX_TOKEN = process.env.NEXT_PUBLIC_MAPBOX_TOKEN || ''
 
 export function MapContainer({ locations, selectedLocation, onLocationSelect, mapStyle = 'terrain' }: MapContainerProps) {
@@ -237,7 +240,6 @@ export function MapContainer({ locations, selectedLocation, onLocationSelect, ma
             font-weight: bold;
             color: white;
             box-shadow: 0 4px 12px rgba(0,0,0,0.4);
-            transition: transform 0.2s;
           `
           el.textContent = point_count.toString()
 
@@ -259,11 +261,11 @@ export function MapContainer({ locations, selectedLocation, onLocationSelect, ma
           })
 
           el.addEventListener('mouseenter', () => {
-            el.style.transform = 'scale(1.1)'
+            el.style.outline = HOVER_OUTLINE
           })
 
           el.addEventListener('mouseleave', () => {
-            el.style.transform = 'scale(1)'
+            el.style.outline = ''
           })
 
           clusterMarkersRef.current.push(marker)
@@ -281,8 +283,7 @@ export function MapContainer({ locations, selectedLocation, onLocationSelect, ma
             border-radius: 50%;
             cursor: pointer;
             box-shadow: 0 2px 8px rgba(0,0,0,0.3);
-            transition: transform 0.2s;
-            ${selectedLocation?.id === location.id ? 'transform: scale(1.3); box-shadow: 0 6px 16px rgba(0,0,0,0.5);' : ''}
+            ${selectedLocation?.id === location.id ? 'outline: 4px solid #e67e22; box-shadow: 0 6px 16px rgba(0,0,0,0.5);' : ''}
           `
 
           const popup = new mapboxgl.Popup({
@@ -305,7 +306,7 @@ export function MapContainer({ locations, selectedLocation, onLocationSelect, ma
 
           el.addEventListener('mouseenter', () => {
             if (selectedLocation?.id !== location.id) {
-              el.style.transform = 'scale(1.2)'
+              el.style.outline = HOVER_OUTLINE
             }
             hoveredPopup.current = popup
             popup.addTo(map.current!)
@@ -313,7 +314,7 @@ export function MapContainer({ locations, selectedLocation, onLocationSelect, ma
 
           el.addEventListener('mouseleave', () => {
             if (selectedLocation?.id !== location.id) {
-              el.style.transform = 'scale(1)'
+              el.style.outline = ''
             }
             popup.remove()
             hoveredPopup.current = null
@@ -347,7 +348,12 @@ export function MapContainer({ locations, selectedLocation, onLocationSelect, ma
 
   return (
     <div className="relative w-full h-full">
-      <div ref={mapContainer} className="w-full h-full" style={{ minHeight: '100vh' }} />
+      {!MAPBOX_TOKEN && (
+        <p className="absolute inset-0 grid place-items-center p-6 text-center text-muted-foreground">
+          The map needs a Mapbox token. Set NEXT_PUBLIC_MAPBOX_TOKEN and rebuild.
+        </p>
+      )}
+      <div ref={mapContainer} className="w-full h-full" />
     </div>
   )
 }

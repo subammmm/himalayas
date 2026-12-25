@@ -19,6 +19,7 @@ interface Location {
   photos?: string[]
   research?: string
   biodiversity?: string
+  sample?: boolean
 }
 
 interface FilterState {
@@ -61,11 +62,11 @@ export default function Home() {
     }
     
     if (filters.type.length > 0) {
-      params.append('type', filters.type[0])
+      params.append('type', filters.type.join(','))
     }
     
     if (filters.region.length > 0) {
-      params.append('region', filters.region[0])
+      params.append('region', filters.region.join(','))
     }
     
     if (filters.minElevation > 0) {
@@ -112,9 +113,14 @@ export default function Home() {
         locations={allLocations}
       />
 
-      <div className="flex-1 flex flex-col">
-        <div className="h-16 bg-card border-b border-border flex items-center justify-between px-6">
-          <h1 className="text-2xl font-bold">Himalayan Research Archive</h1>
+      <div className="flex-1 min-w-0 flex flex-col">
+        <div className="min-h-16 bg-card border-b border-border flex flex-wrap items-center justify-between gap-2 px-6 py-3">
+          <h1 className="text-xl font-bold">
+            Himalayan Research Archive
+            {allLocations.some((location) => location.sample) && (
+              <span className="block text-sm font-normal text-muted-foreground">Sample data, not real research</span>
+            )}
+          </h1>
           
           <div className="flex gap-2">
             <Button
@@ -165,9 +171,9 @@ export default function Home() {
       </div>
 
       {selectedLocation && (
-        <div className="w-96 h-full border-l border-border overflow-y-auto">
+        <div className="h-full shrink-0">
           <LocationDetails
-            location={selectedLocation}
+            locationId={selectedLocation.id}
             onClose={handleCloseDetails}
           />
         </div>

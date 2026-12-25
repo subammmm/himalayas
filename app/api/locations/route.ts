@@ -16,7 +16,7 @@ export async function GET(request: NextRequest) {
     if (search) {
       locations = locations.filter(loc => 
         loc.name.toLowerCase().includes(search) ||
-        loc.description?.toLowerCase().includes(search) ||
+        loc.shortDescription?.toLowerCase().includes(search) ||
         loc.region?.toLowerCase().includes(search)
       )
     }
