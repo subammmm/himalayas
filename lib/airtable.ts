@@ -29,6 +29,8 @@ export interface AirtableLocation {
   lastUpdated: string
   researcherName: string
   researchNotes?: string
+  /** Set on the built-in placeholder records, which are invented. */
+  sample?: boolean
 }
 
 export interface LocationsResponse {
@@ -39,7 +41,7 @@ export interface LocationsResponse {
 }
 
 function getMockLocations(): AirtableLocation[] {
-  return [
+  const locations: AirtableLocation[] = [
     {
       id: "1",
       name: "Sinja Valley",
@@ -224,6 +226,7 @@ function getMockLocations(): AirtableLocation[] {
       researchNotes: "Documenting artifacts and preservation efforts.",
     },
   ]
+  return locations.map((location) => ({ ...location, sample: true }))
 }
 
 export async function fetchLocationsFromAirtable(): Promise<AirtableLocation[]> {
