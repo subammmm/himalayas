@@ -113,7 +113,7 @@ export function FilterSidebar({ onFilterChange, locations }: FilterSidebarProps)
   }).length
 
   return (
-    <div className="w-80 h-full bg-card border-r border-border overflow-y-auto p-4 space-y-4">
+    <aside aria-label="Filters" className="order-last md:order-first w-full md:w-80 h-[40dvh] md:h-full shrink-0 bg-card border-t md:border-t-0 md:border-r border-border overflow-y-auto p-4 space-y-4">
       <div className="space-y-2">
         <h2 className="text-xl font-bold">Filters</h2>
         
@@ -121,6 +121,7 @@ export function FilterSidebar({ onFilterChange, locations }: FilterSidebarProps)
           <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
           <Input
             type="text"
+            aria-label="Search locations"
             placeholder="Search locations..."
             value={filters.search}
             onChange={(e) => handleSearchChange(e.target.value)}
@@ -176,8 +177,9 @@ export function FilterSidebar({ onFilterChange, locations }: FilterSidebarProps)
               </div>
               <div className="space-y-3">
                 <div>
-                  <label className="text-xs text-muted-foreground mb-1 block">Minimum</label>
+                  <span className="text-xs text-muted-foreground mb-1 block">Minimum</span>
                   <Slider
+                    aria-label="Minimum elevation"
                     value={[filters.minElevation]}
                     onValueChange={(values) => handleElevationChange(values, true)}
                     min={0}
@@ -187,8 +189,9 @@ export function FilterSidebar({ onFilterChange, locations }: FilterSidebarProps)
                   />
                 </div>
                 <div>
-                  <label className="text-xs text-muted-foreground mb-1 block">Maximum</label>
+                  <span className="text-xs text-muted-foreground mb-1 block">Maximum</span>
                   <Slider
+                    aria-label="Maximum elevation"
                     value={[filters.maxElevation]}
                     onValueChange={(values) => handleElevationChange(values, false)}
                     min={0}
@@ -248,6 +251,6 @@ export function FilterSidebar({ onFilterChange, locations }: FilterSidebarProps)
           Showing {filteredCount} location{filteredCount !== 1 ? 's' : ''}
         </p>
       </div>
-    </div>
+    </aside>
   )
 }

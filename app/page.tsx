@@ -107,14 +107,14 @@ export default function Home() {
   }
 
   return (
-    <div className="h-screen w-full flex bg-background text-foreground">
+    <div className="h-dvh w-full flex flex-col md:flex-row bg-background text-foreground">
       <FilterSidebar
         onFilterChange={handleFilterChange}
         locations={allLocations}
       />
 
-      <div className="flex-1 min-w-0 flex flex-col">
-        <div className="min-h-16 bg-card border-b border-border flex flex-wrap items-center justify-between gap-2 px-6 py-3">
+      <main className="flex-1 min-w-0 min-h-0 flex flex-col">
+        <div className="min-h-16 bg-card border-b border-border flex flex-wrap items-center justify-between gap-2 px-4 md:px-6 py-3">
           <h1 className="text-xl font-bold">
             Himalayan Research Archive
             {allLocations.some((location) => location.sample) && (
@@ -168,10 +168,10 @@ export default function Home() {
             />
           )}
         </div>
-      </div>
+      </main>
 
       {selectedLocation && (
-        <div className="h-full shrink-0">
+        <div className="fixed inset-x-0 bottom-0 z-10 h-[60dvh] md:static md:h-full shrink-0">
           <LocationDetails
             locationId={selectedLocation.id}
             onClose={handleCloseDetails}

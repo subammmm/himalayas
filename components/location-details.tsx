@@ -25,7 +25,7 @@ export function LocationDetails({ locationId, onClose }: LocationDetailsProps) {
 
   if (!location) {
     return (
-      <div className="hidden md:flex w-80 bg-card border-l border-border flex-col h-screen overflow-y-auto shadow-lg items-center justify-center">
+      <div className="flex w-full md:w-80 bg-card border-l border-border flex-col h-full overflow-y-auto shadow-lg items-center justify-center">
         <div className="text-center text-muted-foreground">Loading...</div>
       </div>
     )
@@ -41,7 +41,7 @@ export function LocationDetails({ locationId, onClose }: LocationDetailsProps) {
   ]
 
   return (
-    <div className="hidden md:flex w-80 bg-card border-l border-border flex-col h-screen overflow-y-auto shadow-lg">
+    <div className="flex w-full md:w-80 bg-card border-l border-border flex-col h-full overflow-y-auto shadow-lg">
       <div className="p-4 border-b border-border flex items-center justify-between bg-primary/5 sticky top-0">
         <div className="flex-1">
           <h2 className="text-lg font-bold text-card-foreground">{location.name}</h2>
