@@ -1,359 +1,344 @@
 "use client"
 
-import React, { useEffect, useRef, useState } from 'react'
-import mapboxgl from 'mapbox-gl'
-import 'mapbox-gl/dist/mapbox-gl.css'
-import Supercluster from 'supercluster'
-
-interface Location {
-  id: string
-  name: string
-  latitude: number
-  longitude: number
-  region: string
-  type: string
-  elevation?: number
-  description?: string
-}
+import { useEffect, useRef, useState } from "react"
+import type { LngLatBoundsLike, Map as MapboxMap, Marker } from "mapbox-gl"
+import Supercluster from "supercluster"
+import { typePath } from "@/components/type-mark"
+import { formatElevation, type Place } from "@/lib/places"
 
 interface MapContainerProps {
-  locations: Location[]
-  selectedLocation: Location | null
-  onLocationSelect: (location: Location) => void
-  mapStyle?: 'terrain' | 'satellite' | 'light' | 'dark'
+  places: Place[]
+  selected: Place | null
+  hoveredId: string | null
+  onSelect: (id: string) => void
+  onHover: (id: string | null) => void
 }
 
-const locationTypeColors: Record<string, string> = {
-  Valley: '#5c9e6f',
-  Peak: '#e74c3c',
-  Village: '#f39c12',
-  'Archaeological Site': '#3498db',
-  Lake: '#2980b9',
-  Pass: '#95a5a6',
+type StyleName = "survey" | "satellite"
+
+const MAPBOX_TOKEN = process.env.NEXT_PUBLIC_MAPBOX_TOKEN || ""
+
+const STYLES: Record<StyleName, string> = {
+  survey: "mapbox://styles/mapbox/light-v11",
+  satellite: "mapbox://styles/mapbox/satellite-streets-v12",
 }
 
-// An outline, not a scale: Mapbox positions markers with a transform, and scaling moves them.
-const HOVER_OUTLINE = '4px solid rgba(255, 255, 255, 0.7)'
+const NEPAL: LngLatBoundsLike = [80, 26.3, 88.3, 30.5]
+const FIT = { padding: { top: 110, right: 90, bottom: 90, left: 90 }, maxZoom: 10 }
+const SELECTED_ZOOM = 11
 
-const MAPBOX_TOKEN = process.env.NEXT_PUBLIC_MAPBOX_TOKEN || ''
+function boundsOf(places: Place[]): LngLatBoundsLike {
+  if (places.length === 0) return NEPAL
+  const lon = places.map((place) => place.longitude)
+  const lat = places.map((place) => place.latitude)
+  return [Math.min(...lon), Math.min(...lat), Math.max(...lon), Math.max(...lat)]
+}
 
-export function MapContainer({ locations, selectedLocation, onLocationSelect, mapStyle = 'terrain' }: MapContainerProps) {
-  const mapContainer = useRef<HTMLDivElement>(null)
-  const map = useRef<mapboxgl.Map | null>(null)
-  const markersRef = useRef<{ [key: string]: mapboxgl.Marker }>({})
-  const clusterMarkersRef = useRef<mapboxgl.Marker[]>([])
-  const [mapReady, setMapReady] = useState(false)
-  const superclusterRef = useRef<Supercluster | null>(null)
-  const hoveredPopup = useRef<mapboxgl.Popup | null>(null)
+export function MapContainer({ places, selected, hoveredId, onSelect, onHover }: MapContainerProps) {
+  const container = useRef<HTMLDivElement>(null)
+  const map = useRef<MapboxMap | null>(null)
+  const makeMarker = useRef<((element: HTMLElement) => Marker) | null>(null)
+  const pins = useRef(new Map<string, { marker: Marker; element: HTMLElement; ids: string[] }>())
+  const latest = useRef({ places, selected, onSelect, onHover })
+  latest.current = { places, selected, onSelect, onHover }
+  const [ready, setReady] = useState(false)
+  const [failed, setFailed] = useState(!MAPBOX_TOKEN)
+  const [style, setStyle] = useState<StyleName>("survey")
+  const shownStyle = useRef<StyleName>("survey")
 
   useEffect(() => {
-    if (!mapContainer.current || map.current) return
+    if (!MAPBOX_TOKEN) return
+    let cancelled = false
 
-    if (!MAPBOX_TOKEN) {
-      console.error('Mapbox token not found')
-      return
-    }
+    import("mapbox-gl")
+      .then(({ default: mapboxgl }) => {
+        if (cancelled || !container.current) return
+        mapboxgl.accessToken = MAPBOX_TOKEN
+        // The camera is set once, from the places themselves, and drawn flat like a printed sheet.
+        const instance = new mapboxgl.Map({
+          container: container.current,
+          style: STYLES.survey,
+          projection: "mercator",
+          bounds: boundsOf(latest.current.places),
+          fitBoundsOptions: FIT,
+          // On phones one finger scrolls the page and two fingers move the map.
+          cooperativeGestures: window.matchMedia("(pointer: coarse) and (max-width: 767px)").matches,
+        })
+        map.current = instance
+        makeMarker.current = (element) => new mapboxgl.Marker({ element })
+        instance.addControl(new mapboxgl.NavigationControl({ showCompass: false }), "top-right")
 
-    mapboxgl.accessToken = MAPBOX_TOKEN
-
-    const mapStyles: Record<string, string> = {
-      terrain: 'mapbox://styles/mapbox/outdoors-v12',
-      satellite: 'mapbox://styles/mapbox/satellite-streets-v12',
-      light: 'mapbox://styles/mapbox/light-v11',
-      dark: 'mapbox://styles/mapbox/dark-v11',
-    }
-
-    map.current = new mapboxgl.Map({
-      container: mapContainer.current,
-      style: mapStyles[mapStyle],
-      center: [84, 28],
-      zoom: 5,
-      pitch: 45,
-    })
-
-    map.current.on('load', () => {
-      if (!map.current) return
-
-      map.current.addSource('mapbox-dem', {
-        type: 'raster-dem',
-        url: 'mapbox://mapbox.terrain-rgb',
-        tileSize: 512,
-        maxzoom: 14,
+        let loaded = false
+        let movedByHand = false
+        instance.on("style.load", () => {
+          loaded = true
+          if (shownStyle.current === "survey") drawSurveySheet(instance)
+          setReady(true)
+        })
+        instance.on("error", () => {
+          if (loaded || !map.current) return
+          map.current = null
+          instance.remove()
+          setFailed(true)
+        })
+        instance.on("movestart", (event) => {
+          if (event.originalEvent) movedByHand = true
+        })
+        instance.on("resize", () => {
+          if (!movedByHand && !latest.current.selected) {
+            instance.fitBounds(boundsOf(latest.current.places), { ...FIT, duration: 0 })
+          }
+        })
       })
-
-      map.current.setTerrain({ source: 'mapbox-dem', exaggeration: 1.5 })
-
-      map.current.addControl(new mapboxgl.NavigationControl(), 'top-right')
-      map.current.addControl(new mapboxgl.FullscreenControl(), 'top-right')
-      map.current.addControl(
-        new mapboxgl.GeolocateControl({
-          positionOptions: { enableHighAccuracy: true },
-          trackUserLocation: true,
-          showUserHeading: true,
-        }),
-        'top-right'
-      )
-
-      setMapReady(true)
-    })
+      .catch(() => setFailed(true))
 
     return () => {
-      if (map.current) {
-        map.current.remove()
-        map.current = null
-      }
+      cancelled = true
+      pins.current.clear()
+      map.current?.remove()
+      map.current = null
     }
   }, [])
 
+  const changeStyle = (next: StyleName) => {
+    if (next === style) return
+    setStyle(next)
+    shownStyle.current = next
+    map.current?.setStyle(STYLES[next])
+  }
+
+  // Pins. Clusters only change with the zoom level, so panning never rebuilds them.
   useEffect(() => {
-    if (!map.current || !mapReady) return
+    const instance = map.current
+    if (!instance || !ready) return
 
-    const mapStyles: Record<string, string> = {
-      terrain: 'mapbox://styles/mapbox/outdoors-v12',
-      satellite: 'mapbox://styles/mapbox/satellite-streets-v12',
-      light: 'mapbox://styles/mapbox/light-v11',
-      dark: 'mapbox://styles/mapbox/dark-v11',
-    }
-
-    map.current.setStyle(mapStyles[mapStyle])
-
-    map.current.once('style.load', () => {
-      if (!map.current) return
-
-      map.current.addSource('mapbox-dem', {
-        type: 'raster-dem',
-        url: 'mapbox://mapbox.terrain-rgb',
-        tileSize: 512,
-        maxzoom: 14,
-      })
-
-      map.current.setTerrain({ source: 'mapbox-dem', exaggeration: 1.5 })
-    })
-  }, [mapStyle, mapReady])
-
-  useEffect(() => {
-    if (!map.current || !mapReady || locations.length === 0) return
-
-    const geojsonData: GeoJSON.FeatureCollection = {
-      type: 'FeatureCollection',
-      features: locations.map(loc => ({
-        type: 'Feature',
-        properties: { id: loc.id },
-        geometry: {
-          type: 'Point',
-          coordinates: [loc.longitude, loc.latitude],
-        },
+    const index = new Supercluster<{ place: Place }>({ radius: 40, maxZoom: 16 })
+    index.load(
+      places.map((place) => ({
+        type: "Feature",
+        properties: { place },
+        geometry: { type: "Point", coordinates: [place.longitude, place.latitude] },
       })),
-    }
+    )
 
-    if (!map.current.getSource('locations-heatmap')) {
-      map.current.addSource('locations-heatmap', {
-        type: 'geojson',
-        data: geojsonData,
-      })
+    let drawnZoom = -1
+    const draw = () => {
+      const zoom = Math.floor(instance.getZoom())
+      if (zoom === drawnZoom) return
+      drawnZoom = zoom
 
-      map.current.addLayer({
-        id: 'locations-heatmap-layer',
-        type: 'heatmap',
-        source: 'locations-heatmap',
-        maxzoom: 9,
-        paint: {
-          'heatmap-weight': 1,
-          'heatmap-intensity': 1,
-          'heatmap-color': [
-            'interpolate',
-            ['linear'],
-            ['heatmap-density'],
-            0, 'rgba(33,102,172,0)',
-            0.2, 'rgb(103,169,207)',
-            0.4, 'rgb(209,229,240)',
-            0.6, 'rgb(253,219,199)',
-            0.8, 'rgb(239,138,98)',
-            1, 'rgb(178,24,43)'
-          ],
-          'heatmap-radius': 30,
-          'heatmap-opacity': [
-            'interpolate',
-            ['linear'],
-            ['zoom'],
-            7, 0.8,
-            9, 0
-          ],
-        },
-      })
-    }
+      const keep = new Set<string>()
+      for (const feature of index.getClusters([-180, -85, 180, 85], zoom)) {
+        const [longitude, latitude] = feature.geometry.coordinates
+        const clusterId = "cluster_id" in feature.properties ? feature.properties.cluster_id : null
+        const members =
+          clusterId === null
+            ? [(feature.properties as { place: Place }).place]
+            : index.getLeaves(clusterId, Infinity).map((leaf) => leaf.properties.place)
+        const key = members.map((place) => place.id).sort().join("|")
+        keep.add(key)
+        if (pins.current.has(key)) continue
 
-    const cluster = new Supercluster({
-      radius: 80,
-      maxZoom: 16,
-      minZoom: 0,
-    })
-
-    const points = locations.map(loc => ({
-      type: 'Feature' as const,
-      properties: { ...loc, cluster: false },
-      geometry: {
-        type: 'Point' as const,
-        coordinates: [loc.longitude, loc.latitude] as [number, number],
-      },
-    }))
-
-    cluster.load(points)
-    superclusterRef.current = cluster
-
-    const updateMarkers = () => {
-      if (!map.current || !superclusterRef.current) return
-
-      const bounds = map.current.getBounds()
-      const bbox: [number, number, number, number] = [
-        bounds.getWest(),
-        bounds.getSouth(),
-        bounds.getEast(),
-        bounds.getNorth(),
-      ]
-      const zoom = Math.floor(map.current.getZoom())
-
-      const clusters = superclusterRef.current.getClusters(bbox, zoom)
-
-      Object.values(markersRef.current).forEach(marker => marker.remove())
-      clusterMarkersRef.current.forEach(marker => marker.remove())
-      markersRef.current = {}
-      clusterMarkersRef.current = []
-
-      clusters.forEach((cluster: any) => {
-        const [longitude, latitude] = cluster.geometry.coordinates
-        const { cluster: isCluster, point_count } = cluster.properties
-
-        if (isCluster) {
-          const el = document.createElement('div')
-          el.className = 'cluster-marker'
-          el.style.cssText = `
-            width: 50px;
-            height: 50px;
-            background-color: #3498db;
-            border: 4px solid white;
-            border-radius: 50%;
-            cursor: pointer;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-weight: bold;
-            color: white;
-            box-shadow: 0 4px 12px rgba(0,0,0,0.4);
-          `
-          el.textContent = point_count.toString()
-
-          const marker = new mapboxgl.Marker(el)
-            .setLngLat([longitude, latitude])
-            .addTo(map.current!)
-
-          el.addEventListener('click', () => {
-            if (!map.current) return
-            const expansionZoom = Math.min(
-              superclusterRef.current!.getClusterExpansionZoom(cluster.id),
-              20
-            )
-            map.current.flyTo({
-              center: [longitude, latitude],
-              zoom: expansionZoom,
-              duration: 1000,
-            })
-          })
-
-          el.addEventListener('mouseenter', () => {
-            el.style.outline = HOVER_OUTLINE
-          })
-
-          el.addEventListener('mouseleave', () => {
-            el.style.outline = ''
-          })
-
-          clusterMarkersRef.current.push(marker)
-        } else {
-          const location = cluster.properties as Location
-          const color = locationTypeColors[location.type] || '#5c9e6f'
-
-          const el = document.createElement('div')
-          el.className = 'location-marker'
-          el.style.cssText = `
-            width: 32px;
-            height: 32px;
-            background-color: ${color};
-            border: 3px solid white;
-            border-radius: 50%;
-            cursor: pointer;
-            box-shadow: 0 2px 8px rgba(0,0,0,0.3);
-            ${selectedLocation?.id === location.id ? 'outline: 4px solid #e67e22; box-shadow: 0 6px 16px rgba(0,0,0,0.5);' : ''}
-          `
-
-          const popup = new mapboxgl.Popup({
-            offset: 25,
-            closeButton: false,
-            className: 'hover-popup',
-          }).setHTML(`
-            <div style="padding: 8px; min-width: 150px;">
-              <h3 style="font-weight: bold; font-size: 14px; margin-bottom: 4px;">${location.name}</h3>
-              <p style="font-size: 12px; color: #666; margin: 2px 0;">${location.type}</p>
-              <p style="font-size: 12px; color: #666; margin: 2px 0;">Elevation: ${location.elevation || 'N/A'}m</p>
-              <p style="font-size: 12px; color: #666; margin: 2px 0;">${location.region}</p>
-            </div>
-          `)
-
-          const marker = new mapboxgl.Marker(el)
-            .setLngLat([longitude, latitude])
-            .setPopup(popup)
-            .addTo(map.current!)
-
-          el.addEventListener('mouseenter', () => {
-            if (selectedLocation?.id !== location.id) {
-              el.style.outline = HOVER_OUTLINE
-            }
-            hoveredPopup.current = popup
-            popup.addTo(map.current!)
-          })
-
-          el.addEventListener('mouseleave', () => {
-            if (selectedLocation?.id !== location.id) {
-              el.style.outline = ''
-            }
-            popup.remove()
-            hoveredPopup.current = null
-          })
-
-          el.addEventListener('click', () => {
-            onLocationSelect(location)
-            map.current!.flyTo({
-              center: [longitude, latitude],
-              zoom: 10,
-              duration: 1000,
-            })
-          })
-
-          markersRef.current[location.id] = marker
-        }
-      })
-    }
-
-    updateMarkers()
-    map.current.on('zoom', updateMarkers)
-    map.current.on('move', updateMarkers)
-
-    return () => {
-      if (map.current) {
-        map.current.off('zoom', updateMarkers)
-        map.current.off('move', updateMarkers)
+        const element = createPin(members)
+        element.addEventListener("click", (event) => {
+          event.stopPropagation()
+          if (members.length === 1) {
+            latest.current.onSelect(members[0].id)
+          } else {
+            instance.easeTo({ center: [longitude, latitude], zoom: index.getClusterExpansionZoom(clusterId!) + 0.2 })
+            // This pin splits into its places, so keep keyboard users on the map.
+            instance.getCanvas().focus()
+          }
+        })
+        element.addEventListener("mouseenter", () => latest.current.onHover(members[0].id))
+        element.addEventListener("mouseleave", () => latest.current.onHover(null))
+        const marker = makeMarker.current!(element).setLngLat([longitude, latitude]).addTo(instance)
+        pins.current.set(key, { marker, element, ids: members.map((place) => place.id) })
       }
+
+      for (const [key, pin] of pins.current) {
+        if (keep.has(key)) continue
+        pin.marker.remove()
+        pins.current.delete(key)
+      }
+      markPins(latest.current.selected?.id ?? null, null)
     }
-  }, [locations, selectedLocation, mapReady, onLocationSelect])
+
+    draw()
+    instance.on("zoom", draw)
+    return () => {
+      instance.off("zoom", draw)
+    }
+  }, [places, ready])
+
+  const markPins = (selectedId: string | null, hotId: string | null) => {
+    for (const { element, ids } of pins.current.values()) {
+      element.dataset.active = String(selectedId !== null && ids.includes(selectedId))
+      element.dataset.hot = String(hotId !== null && ids.includes(hotId))
+    }
+  }
+
+  useEffect(() => markPins(selected?.id ?? null, hoveredId), [selected, hoveredId, places, ready])
+
+  // Go to the selected place, or back to everything that matches the filters.
+  useEffect(() => {
+    if (!map.current || !ready) return
+    if (selected) map.current.flyTo({ center: [selected.longitude, selected.latitude], zoom: SELECTED_ZOOM, duration: 1600 })
+    else map.current.fitBounds(boundsOf(places), { ...FIT, duration: 900 })
+  }, [selected, places, ready])
+
+  if (failed) {
+    return (
+      <div key="failed" role="status" className="grid h-full place-items-center bg-secondary p-6">
+        <div className="max-w-sm">
+          <p className="text-lg font-bold">The map could not load</p>
+          <p className="mt-1 text-[15px]">
+            {MAPBOX_TOKEN
+              ? "Check your connection and reload the page."
+              : "This copy has no Mapbox token. Set NEXT_PUBLIC_MAPBOX_TOKEN and rebuild."}{" "}
+            The list of places and the elevation profile still work.
+          </p>
+        </div>
+      </div>
+    )
+  }
 
   return (
-    <div className="relative w-full h-full">
-      {!MAPBOX_TOKEN && (
-        <p className="absolute inset-0 grid place-items-center p-6 text-center text-muted-foreground">
-          The map needs a Mapbox token. Set NEXT_PUBLIC_MAPBOX_TOKEN and rebuild.
-        </p>
-      )}
-      <div ref={mapContainer} className="w-full h-full" />
-    </div>
+    <>
+      <div ref={container} className="h-full w-full bg-snow" />
+      <div role="group" aria-label="Map style" className="absolute left-3 top-3 flex rounded-md border border-ink bg-background">
+        {(["survey", "satellite"] as const).map((name) => (
+          <button
+            key={name}
+            type="button"
+            aria-pressed={style === name}
+            onClick={() => changeStyle(name)}
+            className={`h-11 px-4 text-sm font-semibold ${style === name ? "bg-ink text-white" : "hover:bg-secondary"}`}
+          >
+            {name === "survey" ? "Survey" : "Satellite"}
+          </button>
+        ))}
+      </div>
+    </>
   )
+}
+
+function createPin(members: Place[]) {
+  const [first] = members
+  const element = document.createElement("button")
+  element.type = "button"
+  element.className = "map-pin"
+
+  const symbol = document.createElement("span")
+  symbol.className = "map-pin-symbol"
+  if (members.length === 1) {
+    symbol.innerHTML = `<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="${typePath(first.type)}"/></svg>`
+  } else {
+    symbol.textContent = String(members.length)
+  }
+
+  const label = document.createElement("span")
+  label.className = "map-pin-label"
+  const names = members.map((place) => place.name).join(", ")
+  label.textContent = names.length <= 26 ? names : `${members.length} places`
+
+  element.append(symbol, label)
+  element.setAttribute(
+    "aria-label",
+    members.length === 1
+      ? `${first.name}, ${first.type}, ${formatElevation(first.elevation)}`
+      : `Zoom in to ${names}`,
+  )
+  return element
+}
+
+/** Turns Mapbox's plain light style into a snow and glacier survey sheet with relief, contours and a grid. */
+function drawSurveySheet(map: MapboxMap) {
+  for (const layer of map.getStyle()?.layers ?? []) {
+    const { id, type } = layer
+    if (/^(road|bridge|tunnel|aeroway|building|poi|airport|land-structure|landuse|national-park|settlement-subdivision)/.test(id)) {
+      map.setLayoutProperty(id, "visibility", "none")
+    } else if (type === "background") {
+      map.setPaintProperty(id, "background-color", "#f7fafc")
+    } else if (id === "water") {
+      map.setPaintProperty(id, "fill-color", "#8fc1dc")
+    } else if (id === "waterway") {
+      map.setPaintProperty(id, "line-color", "#8fc1dc")
+    } else if (/^admin-0-boundary(-disputed)?$/.test(id)) {
+      map.setPaintProperty(id, "line-color", "#10243e")
+    } else if (type === "symbol") {
+      map.setPaintProperty(id, "text-color", /country/.test(id) ? "#10243e" : "#46596f")
+      map.setPaintProperty(id, "text-halo-color", "#f7fafc")
+    }
+  }
+
+  map.addSource("relief", { type: "raster-dem", url: "mapbox://mapbox.mapbox-terrain-dem-v1", tileSize: 512, maxzoom: 14 })
+  map.addLayer(
+    {
+      id: "relief",
+      type: "hillshade",
+      source: "relief",
+      paint: {
+        "hillshade-shadow-color": "#3f7fa6",
+        "hillshade-highlight-color": "#ffffff",
+        "hillshade-accent-color": "#a9cfe3",
+        "hillshade-exaggeration": 0.7,
+        "hillshade-illumination-direction": 300,
+      },
+    },
+    "waterway",
+  )
+  map.addLayer(
+    {
+      id: "contours",
+      type: "line",
+      source: "composite",
+      "source-layer": "contour",
+      minzoom: 9,
+      paint: {
+        "line-color": "#2f6a8f",
+        "line-opacity": 0.45,
+        "line-width": ["match", ["get", "index"], [5, 10], 1.2, 0.5],
+      },
+    },
+    "waterway",
+  )
+
+  const degrees = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, index) => from + index)
+  const grid = (coordinates: number[][], label: string): GeoJSON.Feature => ({
+    type: "Feature",
+    properties: { label },
+    geometry: { type: "LineString", coordinates },
+  })
+  map.addSource("grid", {
+    type: "geojson",
+    data: {
+      type: "FeatureCollection",
+      features: [
+        ...degrees(60, 110).map((lon) => grid([[lon, 10], [lon, 50]], `${lon}° E`)),
+        ...degrees(10, 50).map((lat) => grid([[60, lat], [110, lat]], `${lat}° N`)),
+      ],
+    },
+  })
+  map.addLayer({
+    id: "grid",
+    type: "line",
+    source: "grid",
+    minzoom: 5,
+    paint: { "line-color": "#10243e", "line-opacity": 0.22, "line-width": 1 },
+  })
+  map.addLayer({
+    id: "grid-labels",
+    type: "symbol",
+    source: "grid",
+    minzoom: 5,
+    layout: {
+      "symbol-placement": "line",
+      "symbol-spacing": 420,
+      "text-field": ["get", "label"],
+      "text-font": ["DIN Pro Medium", "Arial Unicode MS Regular"],
+      "text-size": 13,
+    },
+    paint: { "text-color": "#46596f", "text-halo-color": "#f7fafc", "text-halo-width": 2 },
+  })
 }
